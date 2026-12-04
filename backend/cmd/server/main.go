@@ -30,13 +30,19 @@ func main() {
 	db := mongoClient.Database("polling")
 
 	authSvc := services.NewAuthService(db, cfg.JWTSecret)
+	pollSvc := services.NewPollService(db)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	if err := authSvc.EnsureIndexes(ctx); err != nil {
-		log.Fatal("indexes: ", err)
+		log.Fatal("auth indexes: ", err)
+	}
+	if err := pollSvc.EnsureIndexes(ctx); err != nil {
+		log.Fatal("poll indexes: ", err)
 	}
 	cancel()
 
 	authHandler := handlers.NewAuthHandler(authSvc)
+	pollHandler := handlers.NewPollHandler(pollSvc)
 
 	r := gin.Default()
 	r.Use(cors.New(cors.Config{
@@ -60,9 +66,19 @@ func main() {
 	})
 
 	api := r.Group("/api")
+
+	// public routes
 	api.POST("/auth/signup", authHandler.Signup)
 	api.POST("/auth/login", authHandler.Login)
-	api.GET("/auth/me", middleware.RequireAuth(authSvc), authHandler.Me)
+	api.GET("/polls/:id", pollHandler.Get)
+
+	// routes that need a valid login token
+	authed := api.Group("", middleware.RequireAuth(authSvc))
+	authed.GET("/auth/me", authHandler.Me)
+	authed.POST("/polls", pollHandler.Create)
+	authed.GET("/my/polls", pollHandler.Mine)
+	authed.PATCH("/polls/:id/close", pollHandler.Close)
+	authed.DELETE("/polls/:id", pollHandler.Delete)
 
 	log.Println("server listening on :" + cfg.Port)
 	if err := r.Run(":" + cfg.Port); err != nil {
