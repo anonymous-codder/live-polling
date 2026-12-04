@@ -31,6 +31,7 @@ func main() {
 
 	authSvc := services.NewAuthService(db, cfg.JWTSecret)
 	pollSvc := services.NewPollService(db)
+	voteSvc := services.NewVoteService(db, pollSvc, rdb)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	if err := authSvc.EnsureIndexes(ctx); err != nil {
@@ -39,16 +40,20 @@ func main() {
 	if err := pollSvc.EnsureIndexes(ctx); err != nil {
 		log.Fatal("poll indexes: ", err)
 	}
+	if err := voteSvc.EnsureIndexes(ctx); err != nil {
+		log.Fatal("vote indexes: ", err)
+	}
 	cancel()
 
 	authHandler := handlers.NewAuthHandler(authSvc)
 	pollHandler := handlers.NewPollHandler(pollSvc)
+	voteHandler := handlers.NewVoteHandler(voteSvc)
 
 	r := gin.Default()
 	r.Use(cors.New(cors.Config{
 		AllowOrigins: []string{cfg.ClientOrigin},
 		AllowMethods: []string{"GET", "POST", "PATCH", "DELETE", "OPTIONS"},
-		AllowHeaders: []string{"Authorization", "Content-Type"},
+		AllowHeaders: []string{"Authorization", "Content-Type", "X-Voter-ID"},
 		MaxAge:       12 * time.Hour,
 	}))
 
@@ -71,6 +76,8 @@ func main() {
 	api.POST("/auth/signup", authHandler.Signup)
 	api.POST("/auth/login", authHandler.Login)
 	api.GET("/polls/:id", pollHandler.Get)
+	api.GET("/polls/:id/results", voteHandler.Results)
+	api.POST("/polls/:id/vote", voteHandler.Vote)
 
 	// routes that need a valid login token
 	authed := api.Group("", middleware.RequireAuth(authSvc))
