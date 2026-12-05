@@ -11,6 +11,7 @@ import (
 	"polling/internal/config"
 	"polling/internal/handlers"
 	"polling/internal/middleware"
+	"polling/internal/realtime"
 	"polling/internal/services"
 	"polling/internal/store"
 )
@@ -45,9 +46,16 @@ func main() {
 	}
 	cancel()
 
+	// One Redis subscription for the whole server; it feeds every live connection.
+	appCtx, stop := context.WithCancel(context.Background())
+	defer stop()
+	hub := realtime.NewHub(rdb)
+	go hub.Run(appCtx)
+
 	authHandler := handlers.NewAuthHandler(authSvc)
 	pollHandler := handlers.NewPollHandler(pollSvc)
 	voteHandler := handlers.NewVoteHandler(voteSvc)
+	liveHandler := handlers.NewLiveHandler(pollSvc, voteSvc, hub)
 
 	r := gin.Default()
 	r.Use(cors.New(cors.Config{
@@ -77,6 +85,7 @@ func main() {
 	api.POST("/auth/login", authHandler.Login)
 	api.GET("/polls/:id", pollHandler.Get)
 	api.GET("/polls/:id/results", voteHandler.Results)
+	api.GET("/polls/:id/live", liveHandler.Stream)
 	api.POST("/polls/:id/vote", voteHandler.Vote)
 
 	// routes that need a valid login token
