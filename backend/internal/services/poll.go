@@ -29,6 +29,9 @@ func invalid(msg string) error { return &ValidationError{Msg: msg} }
 
 type PollService struct {
 	polls *mongo.Collection
+
+	// OnDeleted runs after a poll is deleted, so related data can be cleaned up.
+	OnDeleted func(ctx context.Context, pollID string)
 }
 
 func NewPollService(db *mongo.Database) *PollService {
@@ -43,10 +46,11 @@ func (s *PollService) EnsureIndexes(ctx context.Context) error {
 	return err
 }
 
-func (s *PollService) Create(ctx context.Context, ownerID, question string, opts []string) (*models.Poll, error) {
+// cleanPoll trims and checks the user's input. It touches no database, so it is easy to test.
+func cleanPoll(question string, opts []string) (string, []string, error) {
 	question = strings.TrimSpace(question)
 	if n := utf8.RuneCountInString(question); n < 3 || n > 200 {
-		return nil, invalid("question must be 3 to 200 characters")
+		return "", nil, invalid("question must be 3 to 200 characters")
 	}
 
 	clean := make([]string, 0, len(opts))
@@ -54,17 +58,25 @@ func (s *PollService) Create(ctx context.Context, ownerID, question string, opts
 	for _, o := range opts {
 		o = strings.TrimSpace(o)
 		if o == "" || utf8.RuneCountInString(o) > 100 {
-			return nil, invalid("each option must be 1 to 100 characters")
+			return "", nil, invalid("each option must be 1 to 100 characters")
 		}
 		key := strings.ToLower(o)
 		if seen[key] {
-			return nil, invalid("options must be different from each other")
+			return "", nil, invalid("options must be different from each other")
 		}
 		seen[key] = true
 		clean = append(clean, o)
 	}
 	if len(clean) < 2 || len(clean) > 10 {
-		return nil, invalid("a poll needs 2 to 10 options")
+		return "", nil, invalid("a poll needs 2 to 10 options")
+	}
+	return question, clean, nil
+}
+
+func (s *PollService) Create(ctx context.Context, ownerID, question string, opts []string) (*models.Poll, error) {
+	question, clean, err := cleanPoll(question, opts)
+	if err != nil {
+		return nil, err
 	}
 
 	poll := &models.Poll{
@@ -137,6 +149,9 @@ func (s *PollService) Delete(ctx context.Context, id, ownerID string) error {
 	}
 	if res.DeletedCount == 0 {
 		return s.missingOrForbidden(ctx, id)
+	}
+	if s.OnDeleted != nil {
+		s.OnDeleted(ctx, id) // remove the poll's votes and live counter
 	}
 	return nil
 }

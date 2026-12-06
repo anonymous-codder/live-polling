@@ -183,3 +183,14 @@ func tallyFromHash(vals map[string]string, n int) *Tally {
 	}
 	return &Tally{Counts: counts, Total: total}
 }
+
+// DeleteForPoll removes a deleted poll's votes and its live counter.
+// It is best effort: problems are logged, not returned.
+func (s *VoteService) DeleteForPoll(ctx context.Context, pollID string) {
+	if _, err := s.votes.DeleteMany(ctx, bson.M{"pollId": pollID}); err != nil {
+		log.Printf("cleanup: deleting votes of poll %s failed: %v", pollID, err)
+	}
+	if err := s.rdb.Del(ctx, countsKey(pollID)).Err(); err != nil {
+		log.Printf("cleanup: deleting counter of poll %s failed: %v", pollID, err)
+	}
+}

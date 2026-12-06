@@ -5,6 +5,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -33,7 +34,9 @@ func (h *Hub) Run(ctx context.Context) {
 	}
 	log.Println("hub: subscribed to poll updates")
 
-	messages := pubsub.Channel() // reconnects automatically if Redis drops
+		// Reconnects automatically if Redis drops. When idle, it checks the connection
+	// every 30 s (the default is 3 s, which wastes commands on a metered Redis plan).
+	messages := pubsub.Channel(redis.WithChannelHealthCheckInterval(30 * time.Second))
 	for {
 		select {
 		case <-ctx.Done():
